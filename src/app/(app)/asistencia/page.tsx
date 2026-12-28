@@ -1,5 +1,7 @@
-import { AsistenciaView } from '@/features/asistencia';
+import { BandejaDiaPage } from '@/features/sinot';
+
+export const instant = false;
 
 export default function AsistenciaPage() {
-  return <AsistenciaView />;
+  return <BandejaDiaPage />;
 }

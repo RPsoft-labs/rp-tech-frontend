@@ -6,8 +6,12 @@ import { Archive,
   Calendar,
   ClipboardList,
   FileText,
+  History,
+  MessageSquare,
   PlusCircle,
+  Settings,
   ShieldCheck,
+  UserCheck,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
@@ -52,6 +56,31 @@ const RUTAS_META: Record<string, RutaMeta> = {
     titulo: 'Histórico',
     descripcion: 'Reportes en papel digitalizados',
     icon: Archive,
+  },
+  '/asistencia': {
+    titulo: 'Asistencia',
+    descripcion: 'Bandeja del día: tardanzas, avisos y memorándums',
+    icon: UserCheck,
+  },
+  '/asistencia/memorandums': {
+    titulo: 'Memorándums',
+    descripcion: 'Validación, impresión y entrega de memorándums',
+    icon: FileText,
+  },
+  '/asistencia/historial': {
+    titulo: 'Historial por persona',
+    descripcion: 'Tardanzas, memorándums y eventos por colaborador',
+    icon: History,
+  },
+  '/asistencia/whatsapp': {
+    titulo: 'WhatsApp',
+    descripcion: 'Cola de mensajes y plantillas de aviso',
+    icon: MessageSquare,
+  },
+  '/asistencia/configuracion': {
+    titulo: 'Configuración SINOT',
+    descripcion: 'Periodo de conteo, reglas y numeración',
+    icon: Settings,
   },
 };
 
