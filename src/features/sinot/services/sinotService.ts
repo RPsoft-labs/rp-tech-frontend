@@ -12,6 +12,7 @@ import type {
   BandejaDiaRespuesta,
   CatalogosSinot,
   ColaMensajesSinot,
+  ConfiguracionCanalWhatsApp,
   EstadoMensajeSinot,
   FiltroMemorandum,
   HistorialPersonaRespuesta,
@@ -304,6 +305,10 @@ async function cargarConfiguracionSinot(
     hora_envio: configuracionDb.hora_envio,
     modo_envio: configuracionDb.modo_envio,
     proveedor_whatsapp: configuracionDb.proveedor_whatsapp,
+    whatsapp_modo_prueba: configuracionDb.whatsapp_modo_prueba !== false,
+    whatsapp_destinos_prueba: Array.isArray(configuracionDb.whatsapp_destinos_prueba)
+      ? configuracionDb.whatsapp_destinos_prueba
+      : [],
     formato_numeracion: configuracionDb.formato_numeracion,
     hora_ingreso_estandar: asistenciaDb.hora_entrada,
     hora_corte_ingreso: asistenciaDb.ingreso_hasta,
@@ -717,6 +722,12 @@ export async function ejecutarAccionWhatsApp(input: {
     };
   }
 
+  return invocarFuncionWhatsApp(body);
+}
+
+async function invocarFuncionWhatsApp(
+  body: Record<string, unknown>,
+): Promise<SinotWhatsappAccionRespuesta> {
   const sb = obtenerSupabase();
   const { data: sesionData, error: sesionError } = await sb.auth.getSession();
   if (sesionError || !sesionData.session) {
@@ -727,7 +738,34 @@ export async function ejecutarAccionWhatsApp(input: {
     body,
     headers: { Authorization: `Bearer ${sesionData.session.access_token}` },
   });
-  if (respuesta.error) throw new Error(respuesta.error.message);
+  if (respuesta.error) {
+    const err = respuesta.error as {
+      message?: string;
+      context?: { json?: () => Promise<unknown> };
+    };
+    let mensaje = err.message ?? 'No se pudo ejecutar la acción de WhatsApp.';
+    try {
+      const cuerpoError = await err.context?.json?.();
+      if (cuerpoError && typeof cuerpoError === 'object') {
+        const rec = cuerpoError as Record<string, unknown>;
+        const detalle = rec.detalle;
+        const detalleTexto =
+          typeof detalle === 'string'
+            ? detalle
+            : detalle &&
+                typeof detalle === 'object' &&
+                'mensaje' in (detalle as Record<string, unknown>)
+              ? String((detalle as Record<string, unknown>).mensaje)
+              : '';
+        if (typeof rec.error === 'string') {
+          mensaje = [rec.error, detalleTexto].filter(Boolean).join(': ') || mensaje;
+        }
+      }
+    } catch {
+      // Si el cuerpo de error no es JSON, se conserva el mensaje original.
+    }
+    throw new Error(mensaje);
+  }
   const datos = respuesta.data as SinotWhatsappAccionRespuesta | null;
   if (!datos) throw new Error('La Edge Function no devolvió respuesta.');
   if (!datos.ok) {
@@ -795,7 +833,7 @@ export async function listarPlantillasWhatsApp(): Promise<SinotPlantilla[]> {
   const { data, error } = await sb
     .from('sinot_plantillas')
     .select(
-      'id, empresa_id, tipo, texto_plantilla, plantilla_meta_nombre, creado_en, actualizado_en',
+      'id, empresa_id, tipo, texto_plantilla, plantilla_meta_nombre, plantilla_meta_idioma, plantilla_meta_variables, creado_en, actualizado_en',
     )
     .eq('empresa_id', sesion.empresa_id)
     .order('tipo');
@@ -835,6 +873,152 @@ export async function guardarPlantillaWhatsApp(input: {
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) throw new Error('No se guardó la plantilla. Verifica tu rol y la empresa activa.');
+}
+
+function normalizarDestinoWhatsApp(raw: string): string | null {
+  const digitos = raw.replace(/\D/g, '');
+  if (digitos.length === 9 && digitos.startsWith('9')) return `51${digitos}`;
+  if (digitos.length >= 10 && digitos.length <= 15) return digitos;
+  return null;
+}
+
+export async function obtenerConfiguracionWhatsApp(): Promise<ConfiguracionCanalWhatsApp> {
+  if (usarMocks()) {
+    exigirRol(['superadmin', 'gerente'], 'configurar WhatsApp');
+    return {
+      proveedor_whatsapp: estadoMock.configuracion.proveedor_whatsapp as 'manual' | 'api_meta',
+      whatsapp_modo_prueba: estadoMock.configuracion.whatsapp_modo_prueba,
+      whatsapp_destinos_prueba: [...estadoMock.configuracion.whatsapp_destinos_prueba],
+    };
+  }
+  const sesion = await obtenerSesionActual();
+  const { data, error } = await obtenerSupabase()
+    .from('sinot_configuracion')
+    .select('proveedor_whatsapp, whatsapp_modo_prueba, whatsapp_destinos_prueba')
+    .eq('empresa_id', sesion.empresa_id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error('No se encontró la configuración SINOT para la empresa.');
+  if (data.proveedor_whatsapp !== 'manual' && data.proveedor_whatsapp !== 'api_meta') {
+    throw new Error('La configuración de WhatsApp tiene valores no reconocidos.');
+  }
+  return {
+    proveedor_whatsapp: data.proveedor_whatsapp,
+    whatsapp_modo_prueba: data.whatsapp_modo_prueba !== false,
+    whatsapp_destinos_prueba: Array.isArray(data.whatsapp_destinos_prueba)
+      ? data.whatsapp_destinos_prueba
+      : [],
+  };
+}
+
+export async function guardarConfiguracionWhatsApp(input: {
+  proveedor_whatsapp: 'manual' | 'api_meta';
+  whatsapp_destinos_prueba: string[];
+}): Promise<void> {
+  if (input.proveedor_whatsapp !== 'manual' && input.proveedor_whatsapp !== 'api_meta') {
+    throw new Error('Proveedor de WhatsApp no válido.');
+  }
+  const normalizados: string[] = [];
+  for (const entrada of input.whatsapp_destinos_prueba) {
+    const limpio = entrada.trim();
+    if (!limpio) continue;
+    const normalizado = normalizarDestinoWhatsApp(limpio);
+    if (!normalizado) throw new Error(`Destino inválido: "${limpio}". Usa entre 9 y 15 dígitos.`);
+    if (!normalizados.includes(normalizado)) normalizados.push(normalizado);
+  }
+  if (normalizados.length > 5) throw new Error('Solo se permiten hasta 5 destinos de prueba.');
+
+  if (usarMocks()) {
+    exigirRol(['superadmin', 'gerente'], 'configurar WhatsApp');
+    estadoMock.configuracion.proveedor_whatsapp = input.proveedor_whatsapp;
+    estadoMock.configuracion.whatsapp_destinos_prueba = normalizados;
+    estadoMock.configuracion.actualizado_en = ahoraLimaISO();
+    return;
+  }
+
+  const sb = obtenerSupabase();
+  const sesion = await obtenerSesionActual();
+  if (!['superadmin', 'gerente'].includes(sesion.rol)) {
+    throw new Error('Solo Gerencia puede configurar WhatsApp.');
+  }
+  const ahora = ahoraLimaISO();
+  const { data, error } = await sb
+    .from('sinot_configuracion')
+    .update({
+      proveedor_whatsapp: input.proveedor_whatsapp,
+      whatsapp_destinos_prueba: normalizados,
+      actualizado_en: ahora,
+    })
+    .eq('empresa_id', sesion.empresa_id)
+    .select('id')
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new Error('No se guardó la configuración. Verifica tu rol y la empresa activa.');
+
+  const { error: errorEvento } = await sb.from('sinot_eventos').insert({
+    empresa_id: sesion.empresa_id,
+    tabla: 'sinot_configuracion',
+    registro_id: data.id,
+    accion: 'whatsapp_configurada',
+    antes: null,
+    despues: {
+      proveedor_whatsapp: input.proveedor_whatsapp,
+      destinos_prueba_configurados: normalizados.length,
+      actor_nombre: sesion.nombre_completo,
+    },
+    usuario_id: sesion.id,
+    creado_en: ahora,
+  });
+  if (errorEvento) throw new Error(errorEvento.message);
+}
+
+export async function verificarPlantillasWhatsApp(): Promise<SinotWhatsappAccionRespuesta> {
+  if (usarMocks()) {
+    exigirRol(['superadmin', 'gerente'], 'verificar plantillas de WhatsApp');
+    const plantillas = estadoMock.plantillas.map((plantilla) => ({
+      tipo: plantilla.tipo,
+      nombre_configurado: plantilla.plantilla_meta_nombre,
+      idioma_configurado: plantilla.plantilla_meta_idioma,
+      variables_configuradas: [...plantilla.plantilla_meta_variables],
+      encontrada_en_meta: true,
+      nombre_meta: plantilla.plantilla_meta_nombre,
+      idioma_meta: plantilla.plantilla_meta_idioma,
+      estado_meta: 'PENDING',
+      categoria_meta: 'UTILITY',
+      encabezado_ok: true,
+      encabezado_meta: 'GO Service · Control de asistencia',
+      variables_meta: plantilla.plantilla_meta_variables.length,
+      variables_ok: true,
+      errores: [],
+      ok: true,
+    }));
+    return { ok: true, accion: 'verificar_plantillas', todas_ok: true, faltantes: [], plantillas };
+  }
+  return invocarFuncionWhatsApp({ accion: 'verificar_plantillas' });
+}
+
+export async function probarEnvioWhatsApp(telefono: string): Promise<SinotWhatsappAccionRespuesta> {
+  const limpio = telefono.trim();
+  if (usarMocks()) {
+    exigirRol(['superadmin', 'gerente'], 'enviar prueba de WhatsApp');
+    const destino = normalizarDestinoWhatsApp(limpio);
+    if (!destino) throw new Error('Teléfono inválido. Usa entre 9 y 15 dígitos.');
+    const destinos = estadoMock.configuracion.whatsapp_destinos_prueba;
+    if (!destinos.length) throw new Error('Configura primero la lista de destinos de prueba.');
+    if (!destinos.includes(destino)) {
+      throw new Error('El teléfono no está en la lista de destinos de prueba.');
+    }
+    return {
+      ok: true,
+      accion: 'probar_envio',
+      plantilla: 'hello_world',
+      idioma: 'en_US',
+      mock: true,
+      id_externo: `mock-hello-${Date.now()}`,
+      telefono_enmascarado: enmascararTelefono(destino),
+    };
+  }
+  return invocarFuncionWhatsApp({ accion: 'probar_envio', telefono: limpio });
 }
 
 export function reiniciarMocks(): void {

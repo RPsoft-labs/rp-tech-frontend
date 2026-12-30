@@ -8,18 +8,24 @@ import { botonPrimario, botonSecundario } from '../ui/botones';
 import {
   ejecutarAccionWhatsApp,
   esTelefonoWhatsAppValido,
+  guardarConfiguracionWhatsApp,
   guardarPlantillaWhatsApp,
   listarMensajesWhatsApp,
   listarPlantillasWhatsApp,
+  obtenerConfiguracionWhatsApp,
+  probarEnvioWhatsApp,
   reintentarMensajeWhatsApp,
+  verificarPlantillasWhatsApp,
   whatsappHabilitado,
 } from '../../services/sinotService';
 import type {
   AccionMensajeSinot,
   ColaMensajesSinot,
+  ConfiguracionCanalWhatsApp,
   EstadoMensajeSinot,
   SinotMensaje,
   SinotPlantilla,
+  SinotWhatsappAccionRespuesta,
   TipoMensajeSinot,
 } from '../../types/sinot';
 import { formatearFechaHoraLima } from '../../utils/fechaLima';
@@ -78,6 +84,15 @@ const VARIABLES_PLANTILLA: Record<TipoMensajeSinot, string[]> = {
   advertencia: ['nombre', 'fecha', 'hora', 'minutos', 'tramo', 'vez', 'periodo'],
   memorandum: ['nombre', 'vez', 'periodo', 'fecha', 'hora', 'numero'],
   correccion: ['nombre', 'fecha', 'motivo', 'conteo', 'periodo'],
+};
+
+const ERROR_VERIFICACION_LABEL: Record<string, string> = {
+  sin_nombre_meta: 'sin nombre de plantilla Meta',
+  no_existe_en_meta: 'no existe en Meta',
+  idioma_no_coincide: 'idioma distinto',
+  encabezado_ausente: 'sin encabezado',
+  encabezado_no_coincide: 'encabezado distinto',
+  variables_no_coinciden: 'variables distintas',
 };
 
 const campo =
@@ -550,8 +565,17 @@ export function ConfiguracionWhatsApp() {
   const habilitado = whatsappHabilitado();
   const [plantillas, setPlantillas] = useState<SinotPlantilla[]>([]);
   const [borradores, setBorradores] = useState<Record<string, string>>({});
+  const [config, setConfig] = useState<ConfiguracionCanalWhatsApp | null>(null);
+  const [proveedor, setProveedor] = useState<'manual' | 'api_meta'>('manual');
+  const [destinosTexto, setDestinosTexto] = useState('');
+  const [telefonoPrueba, setTelefonoPrueba] = useState('');
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState<string | null>(null);
+  const [guardandoConfig, setGuardandoConfig] = useState(false);
+  const [verificando, setVerificando] = useState(false);
+  const [enviandoPrueba, setEnviandoPrueba] = useState(false);
+  const [verificacion, setVerificacion] = useState<SinotWhatsappAccionRespuesta | null>(null);
+  const [mensajePrueba, setMensajePrueba] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
 
@@ -560,13 +584,22 @@ export function ConfiguracionWhatsApp() {
     setCargando(true);
     setError(null);
     try {
-      const resultado = await listarPlantillasWhatsApp();
+      const [resultado, configuracion] = await Promise.all([
+        listarPlantillasWhatsApp(),
+        obtenerConfiguracionWhatsApp(),
+      ]);
       setPlantillas(resultado);
       setBorradores(
         Object.fromEntries(resultado.map((plantilla) => [plantilla.id, plantilla.texto_plantilla])),
       );
+      setConfig(configuracion);
+      setProveedor(configuracion.proveedor_whatsapp);
+      setDestinosTexto(configuracion.whatsapp_destinos_prueba.join('\n'));
+      setTelefonoPrueba(
+        (actual) => actual || configuracion.whatsapp_destinos_prueba[0] || '',
+      );
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'No se pudieron cargar las plantillas.');
+      setError(e instanceof Error ? e.message : 'No se pudo cargar la configuración de WhatsApp.');
     } finally {
       setCargando(false);
     }
@@ -583,7 +616,7 @@ export function ConfiguracionWhatsApp() {
     };
   }, [cargar, habilitado]);
 
-  const guardar = async (plantilla: SinotPlantilla) => {
+  const guardarPlantilla = async (plantilla: SinotPlantilla) => {
     const texto = borradores[plantilla.id] ?? '';
     const variablesPermitidas = VARIABLES_PLANTILLA[plantilla.tipo];
     const variables = Array.from(texto.matchAll(/\{\{?([^{}\s]+)\}?\}/g)).map(
@@ -617,6 +650,56 @@ export function ConfiguracionWhatsApp() {
     }
   };
 
+  const guardarConfiguracion = async () => {
+    const destinos = destinosTexto
+      .split(/[\n,;]+/)
+      .map((destino) => destino.trim())
+      .filter(Boolean);
+    setGuardandoConfig(true);
+    setError(null);
+    setMensaje(null);
+    try {
+      await guardarConfiguracionWhatsApp({
+        proveedor_whatsapp: proveedor,
+        whatsapp_destinos_prueba: destinos,
+      });
+      setMensaje('Proveedor y destinos de prueba guardados.');
+      await cargar();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo guardar la configuración de WhatsApp.');
+    } finally {
+      setGuardandoConfig(false);
+    }
+  };
+
+  const verificarPlantillas = async () => {
+    setVerificando(true);
+    setError(null);
+    try {
+      setVerificacion(await verificarPlantillasWhatsApp());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudieron verificar las plantillas.');
+    } finally {
+      setVerificando(false);
+    }
+  };
+
+  const enviarPrueba = async () => {
+    setEnviandoPrueba(true);
+    setError(null);
+    setMensajePrueba(null);
+    try {
+      const resultado = await probarEnvioWhatsApp(telefonoPrueba);
+      setMensajePrueba(
+        `Plantilla hello_world enviada${resultado.mock ? ' (simulado)' : ''}: id ${resultado.id_externo ?? '—'} a ${resultado.telefono_enmascarado ?? 'destino'}.`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo enviar la prueba.');
+    } finally {
+      setEnviandoPrueba(false);
+    }
+  };
+
   const plantillasOrdenadas = useMemo(
     () => [...plantillas].sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo)),
     [plantillas],
@@ -624,70 +707,241 @@ export function ConfiguracionWhatsApp() {
 
   if (!habilitado) return null;
   if (cargando && !plantillas.length) {
-    return <VistaCargando mensaje="Cargando plantillas de WhatsApp..." />;
+    return <VistaCargando mensaje="Cargando configuración de WhatsApp..." />;
   }
   if (error && !plantillas.length) {
     return <VistaError mensaje={error} onReintentar={() => void cargar()} />;
   }
 
   return (
-    <section className="space-y-3" aria-labelledby="plantillas-whatsapp-titulo">
-      <header>
-        <h2 id="plantillas-whatsapp-titulo" className="text-sm font-bold">
-          Plantillas de WhatsApp
-        </h2>
-        <p className="mt-1 text-xs text-slate-600">
-          Edita los textos base. Los cambios se aplican a mensajes nuevos; no reescriben los que ya
-          están en la cola.
-        </p>
-      </header>
-      {error && <VistaError mensaje={error} onReintentar={() => void cargar()} />}
-      {mensaje && (
-        <p
-          className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900"
-          role="status"
-        >
-          {mensaje}
-        </p>
-      )}
-      {plantillasOrdenadas.map((plantilla) => {
-        const texto = borradores[plantilla.id] ?? '';
-        const modificado = texto !== plantilla.texto_plantilla;
-        return (
-          <article
-            key={plantilla.id}
-            className="space-y-2 rounded-lg border border-slate-200 bg-white p-3"
+    <div className="space-y-5">
+      <section className="space-y-3" aria-labelledby="canal-whatsapp-titulo">
+        <header>
+          <h2 id="canal-whatsapp-titulo" className="text-sm font-bold">
+            Proveedor y destinos de prueba
+          </h2>
+          <p className="mt-1 text-xs text-slate-600">
+            Manual genera enlaces wa.me; API Meta envía por WhatsApp Cloud API. Mientras el modo
+            prueba esté activo, solo se envían mensajes a los destinos de esta lista (máximo 5).
+          </p>
+        </header>
+        {error && <VistaError mensaje={error} onReintentar={() => void cargar()} />}
+        {mensaje && (
+          <p
+            className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900"
+            role="status"
           >
-            <label htmlFor={`plantilla-${plantilla.tipo}`} className="block text-sm font-semibold">
-              {TIPO_LABEL[plantilla.tipo]}
+            {mensaje}
+          </p>
+        )}
+        <div className="grid gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="proveedor-whatsapp" className="mb-1 block text-xs font-semibold">
+              Proveedor de WhatsApp
             </label>
-            <p className="text-xs text-slate-500">
-              Variables disponibles:{' '}
-              {VARIABLES_PLANTILLA[plantilla.tipo].map((variable) => `{${variable}}`).join(', ')}
-            </p>
-            <textarea
-              id={`plantilla-${plantilla.tipo}`}
-              required
-              value={texto}
-              onChange={(event) =>
-                setBorradores((actual) => ({ ...actual, [plantilla.id]: event.target.value }))
-              }
+            <select
+              id="proveedor-whatsapp"
+              value={proveedor}
+              onChange={(event) => setProveedor(event.target.value as 'manual' | 'api_meta')}
               className={campo}
-              rows={4}
+            >
+              <option value="manual">Manual (enlaces wa.me)</option>
+              <option value="api_meta">API Meta (WhatsApp Cloud API)</option>
+            </select>
+            <p className="mt-1 text-xs text-slate-600">
+              {config?.whatsapp_modo_prueba
+                ? 'Modo prueba activo: solo destinos autorizados.'
+                : 'Modo prueba desactivado en la configuración.'}
+            </p>
+          </div>
+          <div>
+            <label htmlFor="destinos-prueba" className="mb-1 block text-xs font-semibold">
+              Destinos de prueba autorizados (uno por línea)
+            </label>
+            <textarea
+              id="destinos-prueba"
+              value={destinosTexto}
+              onChange={(event) => setDestinosTexto(event.target.value)}
+              className={campo}
+              rows={3}
+              placeholder="51944941179"
             />
-            <div className="flex justify-end">
-              <button
-                type="button"
-                className={botonPrimario}
-                disabled={!modificado || guardando !== null || cargando}
-                onClick={() => void guardar(plantilla)}
-              >
-                {guardando === plantilla.id ? 'Guardando...' : 'Guardar plantilla'}
-              </button>
+          </div>
+          <div className="flex justify-end sm:col-span-2">
+            <button
+              type="button"
+              className={botonPrimario}
+              disabled={guardandoConfig || cargando}
+              onClick={() => void guardarConfiguracion()}
+            >
+              {guardandoConfig ? 'Guardando...' : 'Guardar proveedor y destinos'}
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+          <h3 className="text-sm font-semibold">Verificación y prueba con Meta</h3>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-52 flex-1">
+              <label htmlFor="telefono-prueba" className="mb-1 block text-xs font-semibold">
+                Teléfono de destino (hello_world · en_US)
+              </label>
+              <input
+                id="telefono-prueba"
+                value={telefonoPrueba}
+                onChange={(event) => setTelefonoPrueba(event.target.value)}
+                className={campo}
+                placeholder="51944941179"
+                inputMode="numeric"
+              />
             </div>
-          </article>
-        );
-      })}
-    </section>
+            <button
+              type="button"
+              className={botonSecundario}
+              disabled={enviandoPrueba || cargando || !telefonoPrueba.trim()}
+              onClick={() => void enviarPrueba()}
+            >
+              {enviandoPrueba ? 'Enviando...' : 'Enviar hello_world'}
+            </button>
+            <button
+              type="button"
+              className={botonSecundario}
+              disabled={verificando || cargando}
+              onClick={() => void verificarPlantillas()}
+            >
+              {verificando ? 'Verificando...' : 'Verificar plantillas en Meta'}
+            </button>
+          </div>
+          {mensajePrueba && (
+            <p
+              className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900"
+              role="status"
+            >
+              {mensajePrueba}
+            </p>
+          )}
+          {verificacion && (
+            <div className="space-y-2" aria-live="polite">
+              <p
+                className={`text-sm font-semibold ${
+                  verificacion.todas_ok ? 'text-emerald-800' : 'text-amber-800'
+                }`}
+              >
+                {verificacion.todas_ok
+                  ? 'Las 4 plantillas coinciden con Meta.'
+                  : `Verificación con observaciones${
+                      verificacion.faltantes?.length
+                        ? ` · faltan: ${verificacion.faltantes.join(', ')}`
+                        : ''
+                    }.`}
+              </p>
+              <ul className="space-y-1.5">
+                {(verificacion.plantillas ?? []).map((plantilla) => (
+                  <li
+                    key={plantilla.tipo}
+                    className="rounded-lg bg-slate-50 px-2.5 py-2 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold">
+                        {TIPO_LABEL[plantilla.tipo as TipoMensajeSinot] ?? plantilla.tipo}
+                      </span>
+                      <span className="text-slate-600">
+                        {plantilla.nombre_configurado ?? 'sin nombre'}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 font-semibold ${
+                          plantilla.ok
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                            : 'border-rose-300 bg-rose-50 text-rose-900'
+                        }`}
+                      >
+                        {plantilla.ok ? 'OK' : 'Revisar'}
+                      </span>
+                      {plantilla.estado_meta && (
+                        <span className="rounded-full border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-700">
+                          Meta: {plantilla.estado_meta}
+                        </span>
+                      )}
+                      {plantilla.categoria_meta && (
+                        <span className="text-slate-600">{plantilla.categoria_meta}</span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-slate-600">
+                      Encabezado: {plantilla.encabezado_ok ? 'coincide' : 'no coincide'} ·
+                      Variables: {plantilla.variables_meta}/
+                      {plantilla.variables_configuradas.length}
+                      {plantilla.idioma_meta ? ` · Idioma Meta: ${plantilla.idioma_meta}` : ''}
+                      {plantilla.errores.length
+                        ? ` · ${plantilla.errores
+                            .map((codigo) => ERROR_VERIFICACION_LABEL[codigo] ?? codigo)
+                            .join(', ')}`
+                        : ''}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="space-y-3" aria-labelledby="plantillas-whatsapp-titulo">
+        <header>
+          <h2 id="plantillas-whatsapp-titulo" className="text-sm font-bold">
+            Plantillas de WhatsApp
+          </h2>
+          <p className="mt-1 text-xs text-slate-600">
+            Edita los textos base. Los cambios se aplican a mensajes nuevos; no reescriben los que ya
+            están en la cola.
+          </p>
+        </header>
+        {plantillasOrdenadas.map((plantilla) => {
+          const texto = borradores[plantilla.id] ?? '';
+          const modificado = texto !== plantilla.texto_plantilla;
+          return (
+            <article
+              key={plantilla.id}
+              className="space-y-2 rounded-lg border border-slate-200 bg-white p-3"
+            >
+              <label htmlFor={`plantilla-${plantilla.tipo}`} className="block text-sm font-semibold">
+                {TIPO_LABEL[plantilla.tipo]}
+              </label>
+              {plantilla.plantilla_meta_nombre && (
+                <p className="text-xs text-slate-500">
+                  Plantilla Meta:{' '}
+                  <span className="font-semibold">{plantilla.plantilla_meta_nombre}</span> · idioma{' '}
+                  {plantilla.plantilla_meta_idioma ?? '—'} · orden de variables:{' '}
+                  {plantilla.plantilla_meta_variables.join(', ') || '—'}
+                </p>
+              )}
+              <p className="text-xs text-slate-500">
+                Variables disponibles:{' '}
+                {VARIABLES_PLANTILLA[plantilla.tipo].map((variable) => `{${variable}}`).join(', ')}
+              </p>
+              <textarea
+                id={`plantilla-${plantilla.tipo}`}
+                required
+                value={texto}
+                onChange={(event) =>
+                  setBorradores((actual) => ({ ...actual, [plantilla.id]: event.target.value }))
+                }
+                className={campo}
+                rows={4}
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  className={botonPrimario}
+                  disabled={!modificado || guardando !== null || cargando}
+                  onClick={() => void guardarPlantilla(plantilla)}
+                >
+                  {guardando === plantilla.id ? 'Guardando...' : 'Guardar plantilla'}
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </section>
+    </div>
   );
 }

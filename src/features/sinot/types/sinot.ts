@@ -64,6 +64,8 @@ export interface SinotConfiguracion {
   hora_envio: string;
   modo_envio: string;
   proveedor_whatsapp: string;
+  whatsapp_modo_prueba: boolean;
+  whatsapp_destinos_prueba: string[];
   formato_numeracion: string;
   hora_ingreso_estandar: string;
   hora_corte_ingreso: string;
@@ -268,6 +270,30 @@ export interface HistorialPersonaRespuesta {
   eventos: SinotEvento[];
 }
 
+export interface VerificacionPlantillaMeta {
+  tipo: string;
+  nombre_configurado: string | null;
+  idioma_configurado: string | null;
+  variables_configuradas: string[];
+  encontrada_en_meta: boolean;
+  nombre_meta: string | null;
+  idioma_meta: string | null;
+  estado_meta: string | null;
+  categoria_meta: string | null;
+  encabezado_ok: boolean;
+  encabezado_meta: string | null;
+  variables_meta: number;
+  variables_ok: boolean;
+  errores: string[];
+  ok: boolean;
+}
+
+export interface ConfiguracionCanalWhatsApp {
+  proveedor_whatsapp: 'manual' | 'api_meta';
+  whatsapp_modo_prueba: boolean;
+  whatsapp_destinos_prueba: string[];
+}
+
 export interface SinotWhatsappAccionRespuesta {
   ok: boolean;
   accion?: string;
@@ -276,6 +302,13 @@ export interface SinotWhatsappAccionRespuesta {
   motivo?: string;
   mock?: boolean;
   resultado?: Record<string, unknown>;
+  todas_ok?: boolean;
+  faltantes?: string[];
+  plantillas?: VerificacionPlantillaMeta[];
+  id_externo?: string | null;
+  telefono_enmascarado?: string | null;
+  plantilla?: string;
+  idioma?: string;
   mensaje?: {
     id?: string;
     estado?: string;
