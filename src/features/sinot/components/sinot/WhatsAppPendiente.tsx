@@ -14,6 +14,7 @@ import {
   listarPlantillasWhatsApp,
   obtenerConfiguracionWhatsApp,
   probarEnvioWhatsApp,
+  probarPlantillaWhatsApp,
   reintentarMensajeWhatsApp,
   verificarPlantillasWhatsApp,
   whatsappHabilitado,
@@ -574,8 +575,11 @@ export function ConfiguracionWhatsApp() {
   const [guardandoConfig, setGuardandoConfig] = useState(false);
   const [verificando, setVerificando] = useState(false);
   const [enviandoPrueba, setEnviandoPrueba] = useState(false);
+  const [tipoPrueba, setTipoPrueba] = useState<TipoMensajeSinot>('aviso');
+  const [enviandoPlantilla, setEnviandoPlantilla] = useState(false);
   const [verificacion, setVerificacion] = useState<SinotWhatsappAccionRespuesta | null>(null);
   const [mensajePrueba, setMensajePrueba] = useState<string | null>(null);
+  const [mensajePlantilla, setMensajePlantilla] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
 
@@ -700,6 +704,22 @@ export function ConfiguracionWhatsApp() {
     }
   };
 
+  const enviarPlantillaPrueba = async () => {
+    setEnviandoPlantilla(true);
+    setError(null);
+    setMensajePlantilla(null);
+    try {
+      const resultado = await probarPlantillaWhatsApp(tipoPrueba, telefonoPrueba);
+      setMensajePlantilla(
+        `Plantilla ${resultado.plantilla ?? tipoPrueba} (${TIPO_LABEL[tipoPrueba]}) enviada${resultado.mock ? ' (simulado)' : ''}: id ${resultado.id_externo ?? '—'} a ${resultado.telefono_enmascarado ?? 'destino'}.`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo enviar la plantilla de prueba.');
+    } finally {
+      setEnviandoPlantilla(false);
+    }
+  };
+
   const plantillasOrdenadas = useMemo(
     () => [...plantillas].sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo)),
     [plantillas],
@@ -781,10 +801,14 @@ export function ConfiguracionWhatsApp() {
 
         <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
           <h3 className="text-sm font-semibold">Verificación y prueba con Meta</h3>
+          <p className="text-xs text-slate-600">
+            Los envíos de prueba son voluntarios: no crean mensajes en la cola ni afectan los
+            contadores. Solo se permiten destinos de la lista autorizada.
+          </p>
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-52 flex-1">
               <label htmlFor="telefono-prueba" className="mb-1 block text-xs font-semibold">
-                Teléfono de destino (hello_world · en_US)
+                Teléfono de destino de pruebas
               </label>
               <input
                 id="telefono-prueba"
@@ -812,6 +836,44 @@ export function ConfiguracionWhatsApp() {
               {verificando ? 'Verificando...' : 'Verificar plantillas en Meta'}
             </button>
           </div>
+          <div className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-2">
+            <div className="min-w-52 flex-1">
+              <label htmlFor="tipo-prueba" className="mb-1 block text-xs font-semibold">
+                Plantilla real a probar (se envían datos de ejemplo)
+              </label>
+              <select
+                id="tipo-prueba"
+                value={tipoPrueba}
+                onChange={(event) => setTipoPrueba(event.target.value as TipoMensajeSinot)}
+                className={campo}
+              >
+                {plantillasOrdenadas.map((plantilla) => (
+                  <option key={plantilla.tipo} value={plantilla.tipo}>
+                    {TIPO_LABEL[plantilla.tipo]}
+                    {plantilla.plantilla_meta_nombre
+                      ? ` · ${plantilla.plantilla_meta_nombre}`
+                      : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              className={botonPrimario}
+              disabled={enviandoPlantilla || cargando || !telefonoPrueba.trim()}
+              onClick={() => void enviarPlantillaPrueba()}
+            >
+              {enviandoPlantilla ? 'Enviando...' : 'Enviar mensaje de prueba'}
+            </button>
+          </div>
+          {mensajePlantilla && (
+            <p
+              className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900"
+              role="status"
+            >
+              {mensajePlantilla}
+            </p>
+          )}
           {mensajePrueba && (
             <p
               className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900"

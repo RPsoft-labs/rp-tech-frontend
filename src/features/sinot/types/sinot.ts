@@ -309,6 +309,8 @@ export interface SinotWhatsappAccionRespuesta {
   telefono_enmascarado?: string | null;
   plantilla?: string;
   idioma?: string;
+  tipo?: string;
+  parametros?: string[];
   mensaje?: {
     id?: string;
     estado?: string;

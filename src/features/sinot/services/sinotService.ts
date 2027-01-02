@@ -1021,6 +1021,38 @@ export async function probarEnvioWhatsApp(telefono: string): Promise<SinotWhatsa
   return invocarFuncionWhatsApp({ accion: 'probar_envio', telefono: limpio });
 }
 
+export async function probarPlantillaWhatsApp(
+  tipo: TipoMensajeSinot,
+  telefono: string,
+): Promise<SinotWhatsappAccionRespuesta> {
+  const limpio = telefono.trim();
+  if (usarMocks()) {
+    exigirRol(['superadmin', 'gerente'], 'enviar prueba de WhatsApp');
+    const destino = normalizarDestinoWhatsApp(limpio);
+    if (!destino) throw new Error('Teléfono inválido. Usa entre 9 y 15 dígitos.');
+    const destinos = estadoMock.configuracion.whatsapp_destinos_prueba;
+    if (!destinos.length) throw new Error('Configura primero la lista de destinos de prueba.');
+    if (!destinos.includes(destino)) {
+      throw new Error('El teléfono no está en la lista de destinos de prueba.');
+    }
+    const plantilla = estadoMock.plantillas.find((item) => item.tipo === tipo);
+    if (!plantilla?.plantilla_meta_nombre) {
+      throw new Error('La plantilla no tiene nombre de Meta configurado.');
+    }
+    return {
+      ok: true,
+      accion: 'probar_plantilla',
+      tipo,
+      plantilla: plantilla.plantilla_meta_nombre,
+      idioma: plantilla.plantilla_meta_idioma ?? 'es',
+      mock: true,
+      id_externo: `mock-${tipo}-${Date.now()}`,
+      telefono_enmascarado: enmascararTelefono(destino),
+    };
+  }
+  return invocarFuncionWhatsApp({ accion: 'probar_plantilla', tipo, telefono: limpio });
+}
+
 export function reiniciarMocks(): void {
   estadoMock = crearEstadoMockInicial();
 }
